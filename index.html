@@ -1,0 +1,324 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="description" content="交互式3D V8发动机教学页面 - 了解V8发动机的工作原理、结构组成和四冲程循环">
+    <title>V8 发动机 3D 交互式教学</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800;900&family=Noto+Sans+SC:wght@300;400;500;600;700;900&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+    <!-- Loading Screen -->
+    <div id="loading-screen">
+        <div class="loader-content">
+            <div class="engine-icon">
+                <svg viewBox="0 0 100 100" width="80" height="80">
+                    <circle cx="50" cy="50" r="45" fill="none" stroke="url(#grad1)" stroke-width="3" stroke-dasharray="10 5"/>
+                    <circle cx="50" cy="50" r="30" fill="none" stroke="url(#grad1)" stroke-width="2"/>
+                    <circle cx="50" cy="50" r="8" fill="url(#grad1)"/>
+                    <line x1="50" y1="5" x2="50" y2="20" stroke="url(#grad1)" stroke-width="2" class="spin-line"/>
+                    <line x1="95" y1="50" x2="80" y2="50" stroke="url(#grad1)" stroke-width="2" class="spin-line"/>
+                    <line x1="50" y1="95" x2="50" y2="80" stroke="url(#grad1)" stroke-width="2" class="spin-line"/>
+                    <line x1="5" y1="50" x2="20" y2="50" stroke="url(#grad1)" stroke-width="2" class="spin-line"/>
+                    <defs>
+                        <linearGradient id="grad1" x1="0%" y1="0%" x2="100%" y2="100%">
+                            <stop offset="0%" style="stop-color:#00d4ff"/>
+                            <stop offset="100%" style="stop-color:#7b2ff7"/>
+                        </linearGradient>
+                    </defs>
+                </svg>
+            </div>
+            <h2>V8 引擎加载中</h2>
+            <div class="progress-bar">
+                <div class="progress-fill" id="progress-fill"></div>
+            </div>
+            <p class="loading-text">正在构建3D引擎模型...</p>
+        </div>
+    </div>
+
+    <!-- Header -->
+    <header id="main-header">
+        <div class="header-left">
+            <div class="logo">
+                <span class="logo-icon">⚙️</span>
+                <h1>V8 发动机 <span class="accent">3D 教学</span></h1>
+            </div>
+        </div>
+        <nav class="header-nav">
+            <button class="nav-btn active" data-section="explore" id="nav-explore">
+                <span class="nav-icon">🔍</span>
+                <span>自由探索</span>
+            </button>
+            <button class="nav-btn" data-section="learn" id="nav-learn">
+                <span class="nav-icon">📚</span>
+                <span>教学模式</span>
+            </button>
+            <button class="nav-btn" data-section="explode" id="nav-explode">
+                <span class="nav-icon">💥</span>
+                <span>爆炸视图</span>
+            </button>
+            <button class="nav-btn" data-section="xray" id="nav-xray">
+                <span class="nav-icon">🔬</span>
+                <span>透视模式</span>
+            </button>
+        </nav>
+        <div class="header-right">
+            <button class="icon-btn" id="btn-fullscreen" title="全屏">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/>
+                </svg>
+            </button>
+            <button class="icon-btn" id="btn-reset" title="重置视角">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/>
+                    <path d="M3 3v5h5"/>
+                </svg>
+            </button>
+        </div>
+    </header>
+
+    <!-- 3D Canvas Container -->
+    <div id="canvas-container">
+        <canvas id="engine-canvas"></canvas>
+    </div>
+
+    <!-- Control Panel (Left Side) -->
+    <div id="control-panel" class="panel glass-panel">
+        <div class="panel-header">
+            <h3>🎛️ 控制面板</h3>
+            <button class="panel-toggle" id="toggle-controls">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <path d="M15 18l-6-6 6-6"/>
+                </svg>
+            </button>
+        </div>
+        <div class="panel-body">
+            <!-- Engine Speed -->
+            <div class="control-group">
+                <label>
+                    <span class="control-label">发动机转速</span>
+                    <span class="control-value" id="rpm-display">800 RPM</span>
+                </label>
+                <input type="range" id="rpm-slider" min="0" max="8000" value="800" step="100">
+                <div class="range-labels">
+                    <span>怠速</span>
+                    <span>红线区</span>
+                </div>
+            </div>
+
+            <!-- Animation Toggle -->
+            <div class="control-group">
+                <label class="control-label">动画控制</label>
+                <div class="button-group">
+                    <button class="ctrl-btn active" id="btn-play">
+                        <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>
+                        播放
+                    </button>
+                    <button class="ctrl-btn" id="btn-pause">
+                        <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M6 4h4v16H6zM14 4h4v16h-4z"/></svg>
+                        暂停
+                    </button>
+                    <button class="ctrl-btn" id="btn-step">
+                        <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M6 4l12 8-12 8z"/><path d="M18 4h2v16h-2z"/></svg>
+                        单步
+                    </button>
+                </div>
+            </div>
+
+            <!-- Visibility Toggles -->
+            <div class="control-group">
+                <label class="control-label">部件显示</label>
+                <div class="toggle-list">
+                    <label class="toggle-item">
+                        <input type="checkbox" id="show-block" checked>
+                        <span class="toggle-switch"></span>
+                        <span>缸体</span>
+                    </label>
+                    <label class="toggle-item">
+                        <input type="checkbox" id="show-pistons" checked>
+                        <span class="toggle-switch"></span>
+                        <span>活塞</span>
+                    </label>
+                    <label class="toggle-item">
+                        <input type="checkbox" id="show-crankshaft" checked>
+                        <span class="toggle-switch"></span>
+                        <span>曲轴</span>
+                    </label>
+                    <label class="toggle-item">
+                        <input type="checkbox" id="show-valves" checked>
+                        <span class="toggle-switch"></span>
+                        <span>气门</span>
+                    </label>
+                    <label class="toggle-item">
+                        <input type="checkbox" id="show-sparkplugs" checked>
+                        <span class="toggle-switch"></span>
+                        <span>火花塞</span>
+                    </label>
+                    <label class="toggle-item">
+                        <input type="checkbox" id="show-camshafts" checked>
+                        <span class="toggle-switch"></span>
+                        <span>凸轮轴</span>
+                    </label>
+                </div>
+            </div>
+
+            <!-- View Presets -->
+            <div class="control-group">
+                <label class="control-label">视角预设</label>
+                <div class="preset-grid">
+                    <button class="preset-btn" data-view="front" id="view-front">正面</button>
+                    <button class="preset-btn" data-view="side" id="view-side">侧面</button>
+                    <button class="preset-btn" data-view="top" id="view-top">俯视</button>
+                    <button class="preset-btn" data-view="angle" id="view-angle">斜45°</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Info Panel (Right Side) -->
+    <div id="info-panel" class="panel glass-panel">
+        <div class="panel-header">
+            <h3>📖 发动机知识</h3>
+            <button class="panel-toggle" id="toggle-info">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <path d="M9 18l6-6-6-6"/>
+                </svg>
+            </button>
+        </div>
+        <div class="panel-body">
+            <!-- Part Info (shown when clicking a part) -->
+            <div id="part-info" class="info-section">
+                <div class="info-card">
+                    <h4 id="part-name">V8 发动机概述</h4>
+                    <div class="info-divider"></div>
+                    <p id="part-description">
+                        V8发动机是一种具有8个气缸的内燃机，气缸以V形排列，通常呈90°夹角。这种布局提供了出色的平衡性和紧凑的设计，广泛应用于高性能汽车、卡车和赛车中。
+                    </p>
+                    <div class="specs-grid" id="part-specs">
+                        <div class="spec-item">
+                            <span class="spec-label">气缸数</span>
+                            <span class="spec-value">8</span>
+                        </div>
+                        <div class="spec-item">
+                            <span class="spec-label">V形夹角</span>
+                            <span class="spec-value">90°</span>
+                        </div>
+                        <div class="spec-item">
+                            <span class="spec-label">冲程类型</span>
+                            <span class="spec-value">四冲程</span>
+                        </div>
+                        <div class="spec-item">
+                            <span class="spec-label">点火顺序</span>
+                            <span class="spec-value">1-8-4-3-6-5-7-2</span>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Four Stroke Cycle Info -->
+            <div id="stroke-info" class="info-section">
+                <h4>四冲程循环</h4>
+                <div class="stroke-cards">
+                    <div class="stroke-card" data-stroke="intake" id="stroke-intake">
+                        <div class="stroke-number">1</div>
+                        <div class="stroke-content">
+                            <h5>进气冲程</h5>
+                            <p>活塞下行，进气门打开，混合气被吸入气缸</p>
+                        </div>
+                        <div class="stroke-indicator intake"></div>
+                    </div>
+                    <div class="stroke-card" data-stroke="compression" id="stroke-compression">
+                        <div class="stroke-number">2</div>
+                        <div class="stroke-content">
+                            <h5>压缩冲程</h5>
+                            <p>气门关闭，活塞上行，压缩混合气</p>
+                        </div>
+                        <div class="stroke-indicator compression"></div>
+                    </div>
+                    <div class="stroke-card" data-stroke="power" id="stroke-power">
+                        <div class="stroke-number">3</div>
+                        <div class="stroke-content">
+                            <h5>做功冲程</h5>
+                            <p>火花塞点火，燃烧膨胀推动活塞下行</p>
+                        </div>
+                        <div class="stroke-indicator power"></div>
+                    </div>
+                    <div class="stroke-card" data-stroke="exhaust" id="stroke-exhaust">
+                        <div class="stroke-number">4</div>
+                        <div class="stroke-content">
+                            <h5>排气冲程</h5>
+                            <p>排气门打开，活塞上行排出废气</p>
+                        </div>
+                        <div class="stroke-indicator exhaust"></div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Bottom Status Bar -->
+    <div id="status-bar" class="glass-panel">
+        <div class="status-item">
+            <span class="status-label">当前转速</span>
+            <span class="status-value" id="status-rpm">800 RPM</span>
+        </div>
+        <div class="status-divider"></div>
+        <div class="status-item">
+            <span class="status-label">曲轴角度</span>
+            <span class="status-value" id="status-angle">0°</span>
+        </div>
+        <div class="status-divider"></div>
+        <div class="status-item">
+            <span class="status-label">当前冲程</span>
+            <span class="status-value highlight" id="status-stroke">进气</span>
+        </div>
+        <div class="status-divider"></div>
+        <div class="status-item">
+            <span class="status-label">活动气缸</span>
+            <span class="status-value" id="status-cylinder">#1</span>
+        </div>
+        <div class="status-divider"></div>
+        <div class="status-item">
+            <span class="status-label">FPS</span>
+            <span class="status-value" id="status-fps">60</span>
+        </div>
+    </div>
+
+    <!-- Tooltip for hovering parts -->
+    <div id="tooltip" class="tooltip hidden">
+        <span id="tooltip-text"></span>
+    </div>
+
+    <!-- Teaching Mode Overlay -->
+    <div id="teaching-overlay" class="hidden">
+        <div class="teaching-step glass-panel" id="teaching-step">
+            <div class="teaching-header">
+                <span class="teaching-badge" id="teaching-badge">步骤 1/6</span>
+                <button class="teaching-close" id="teaching-close">✕</button>
+            </div>
+            <h3 id="teaching-title">欢迎来到V8发动机教学</h3>
+            <p id="teaching-text">让我们一起了解V8发动机的结构和工作原理。</p>
+            <div class="teaching-nav">
+                <button class="teach-btn" id="teach-prev">← 上一步</button>
+                <div class="teaching-dots" id="teaching-dots"></div>
+                <button class="teach-btn primary" id="teach-next">下一步 →</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Scripts -->
+    <script type="importmap">
+    {
+        "imports": {
+            "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+            "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+        }
+    }
+    </script>
+    <script type="module" src="engine3d.js"></script>
+    <script type="module" src="ui.js"></script>
+</body>
+</html>
