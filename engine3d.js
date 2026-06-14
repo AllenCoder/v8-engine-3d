@@ -85,6 +85,17 @@ class V8Engine3D {
         this._exhaustInitialized = false;
         this._exhaustChildPositions = [];
 
+        // Particle System settings
+        this.particleSettings = {
+            intake: true,
+            fuel: true,
+            combustion: true,
+            exhaust: true,
+            oil: true,
+            density: 1.0,
+        };
+        this.particles = null;
+
         this.init();
     }
 
@@ -93,6 +104,10 @@ class V8Engine3D {
         this.createMaterials();
         this.buildEngine();
         this.setupLights();
+        
+        // Initialize particle system after scene and engine build
+        this.particles = new EngineParticles(this);
+
         this.setupControls();
         this.setupEventListeners();
         this.animate();
@@ -1169,6 +1184,7 @@ class V8Engine3D {
         this.animationFrame = requestAnimationFrame(() => this.animate());
 
         const delta = this.clock.getDelta();
+        this.lastDelta = delta;
 
         // FPS tracking
         this.fpsFrames++;
@@ -1191,6 +1207,9 @@ class V8Engine3D {
 
         this.updateEngine();
         this.updateExplode(delta);
+        if (this.particles) {
+            this.particles.update(delta, this.rpm, this.isPlaying);
+        }
         this.controls.update();
         this.renderer.render(this.scene, this.camera);
         this.updateStatusBar();
@@ -1335,6 +1354,11 @@ class V8Engine3D {
                 });
             }
         });
+
+        // Trigger particle emission linked with stroke cycles
+        if (this.particles && this.isPlaying) {
+            this.particles.emitFromEngine(this.lastDelta || 0.016);
+        }
     }
 
     updateExplode(delta) {
@@ -1557,6 +1581,654 @@ class V8Engine3D {
         }
         this.renderer.dispose();
         this.controls.dispose();
+    }
+}
+
+// ==========================================
+// Engine Particle System for Industrial Simulation
+// ==========================================
+class EngineParticles {
+    constructor(engine) {
+        this.engine = engine;
+        this.scene = engine.scene;
+        this.settings = engine.particleSettings;
+        
+        this.particlesFire = [];
+        this.particlesIntake = [];
+        this.particlesExhaust = [];
+        this.particlesOil = [];
+        
+        this.maxFire = 2000;
+        this.maxIntake = 2000;
+        this.maxExhaust = 3000;
+        this.maxOil = 1500;
+        
+        this.baseTexture = this.createBaseTexture();
+        this.systems = {};
+        this.initSystems();
+        
+        this.lastStrokePhases = new Array(8).fill('');
+    }
+    
+    createBaseTexture() {
+        const canvas = document.createElement('canvas');
+        canvas.width = 32;
+        canvas.height = 32;
+        const ctx = canvas.getContext('2d');
+        const gradient = ctx.createRadialGradient(16, 16, 0, 16, 16, 16);
+        gradient.addColorStop(0, 'rgba(255,255,255,1)');
+        gradient.addColorStop(0.2, 'rgba(255,255,255,0.9)');
+        gradient.addColorStop(0.5, 'rgba(255,255,255,0.3)');
+        gradient.addColorStop(1, 'rgba(255,255,255,0)');
+        ctx.fillStyle = gradient;
+        ctx.fillRect(0, 0, 32, 32);
+        const texture = new THREE.CanvasTexture(canvas);
+        texture.minFilter = THREE.LinearFilter;
+        return texture;
+    }
+    
+    initSystems() {
+        // 1. Fire system (Additive blending, vibrant colors)
+        const fireGeo = new THREE.BufferGeometry();
+        fireGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(this.maxFire * 3), 3));
+        fireGeo.setAttribute('color', new THREE.BufferAttribute(new Float32Array(this.maxFire * 3), 3));
+        const fireMat = new THREE.PointsMaterial({
+            size: 0.18,
+            map: this.baseTexture,
+            transparent: true,
+            opacity: 0.9,
+            blending: THREE.AdditiveBlending,
+            depthWrite: false,
+            vertexColors: true
+        });
+        this.systems.fire = {
+            points: new THREE.Points(fireGeo, fireMat),
+            geometry: fireGeo,
+            posAttr: fireGeo.attributes.position,
+            colAttr: fireGeo.attributes.color
+        };
+        this.scene.add(this.systems.fire.points);
+        
+        // 2. Intake system (Additive blending, cyan/blue colors)
+        const intakeGeo = new THREE.BufferGeometry();
+        intakeGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(this.maxIntake * 3), 3));
+        intakeGeo.setAttribute('color', new THREE.BufferAttribute(new Float32Array(this.maxIntake * 3), 3));
+        const intakeMat = new THREE.PointsMaterial({
+            size: 0.1,
+            map: this.baseTexture,
+            transparent: true,
+            opacity: 0.8,
+            blending: THREE.AdditiveBlending,
+            depthWrite: false,
+            vertexColors: true
+        });
+        this.systems.intake = {
+            points: new THREE.Points(intakeGeo, intakeMat),
+            geometry: intakeGeo,
+            posAttr: intakeGeo.attributes.position,
+            colAttr: intakeGeo.attributes.color
+        };
+        this.scene.add(this.systems.intake.points);
+        
+        // 3. Exhaust system (Normal blending, gray/brown colors)
+        const exhaustGeo = new THREE.BufferGeometry();
+        exhaustGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(this.maxExhaust * 3), 3));
+        exhaustGeo.setAttribute('color', new THREE.BufferAttribute(new Float32Array(this.maxExhaust * 3), 3));
+        const exhaustMat = new THREE.PointsMaterial({
+            size: 0.35,
+            map: this.baseTexture,
+            transparent: true,
+            opacity: 0.25,
+            blending: THREE.NormalBlending,
+            depthWrite: false,
+            vertexColors: true
+        });
+        this.systems.exhaust = {
+            points: new THREE.Points(exhaustGeo, exhaustMat),
+            geometry: exhaustGeo,
+            posAttr: exhaustGeo.attributes.position,
+            colAttr: exhaustGeo.attributes.color
+        };
+        this.scene.add(this.systems.exhaust.points);
+        
+        // 4. Oil splashing system (Normal blending, amber colors)
+        const oilGeo = new THREE.BufferGeometry();
+        oilGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(this.maxOil * 3), 3));
+        oilGeo.setAttribute('color', new THREE.BufferAttribute(new Float32Array(this.maxOil * 3), 3));
+        const oilMat = new THREE.PointsMaterial({
+            size: 0.08,
+            map: this.baseTexture,
+            transparent: true,
+            opacity: 0.7,
+            blending: THREE.NormalBlending,
+            depthWrite: false,
+            vertexColors: true
+        });
+        this.systems.oil = {
+            points: new THREE.Points(oilGeo, oilMat),
+            geometry: oilGeo,
+            posAttr: oilGeo.attributes.position,
+            colAttr: oilGeo.attributes.color
+        };
+        this.scene.add(this.systems.oil.points);
+    }
+    
+    emitParticle(type, x, y, z, vx, vy, vz, color, size, life, decay = 1.0, extraData = null) {
+        const p = { x, y, z, vx, vy, vz, color, size, life, maxLife: life, decay, extraData };
+        if (type === 'fire') {
+            if (this.particlesFire.length < this.maxFire) this.particlesFire.push(p);
+        } else if (type === 'intake') {
+            if (this.particlesIntake.length < this.maxIntake) this.particlesIntake.push(p);
+        } else if (type === 'exhaust') {
+            if (this.particlesExhaust.length < this.maxExhaust) this.particlesExhaust.push(p);
+        } else if (type === 'oil') {
+            if (this.particlesOil.length < this.maxOil) this.particlesOil.push(p);
+        }
+    }
+    
+    emitFromEngine(delta) {
+        const tmpPos = new THREE.Vector3();
+        const pistonPos = new THREE.Vector3();
+        const sparkPos = new THREE.Vector3();
+        const intakeValvePos = new THREE.Vector3();
+        const exhaustValvePos = new THREE.Vector3();
+        
+        const densityFactor = this.settings.density || 1.0;
+        const rpm = this.engine.rpm;
+        if (rpm === 0) return;
+        
+        // 1. Splashing crankcase oil
+        if (this.settings.oil && this.engine.visibility.crankshaft) {
+            const numOilToEmit = Math.floor(5 * densityFactor * (rpm / 800) * (delta / 0.016));
+            const oilEmitLimit = Math.min(10, numOilToEmit);
+            for (let j = 0; j < oilEmitLimit; j++) {
+                const pIndex = Math.floor(Math.random() * 8);
+                const piston = this.engine.parts.pistons[pIndex];
+                if (piston) {
+                    piston.getWorldPosition(pistonPos);
+                    const ox = pistonPos.x + (Math.random() - 0.5) * 0.5;
+                    const oy = -2.2 + (Math.random() - 0.5) * 0.6;
+                    const oz = pistonPos.z + (Math.random() - 0.5) * 0.4;
+                    
+                    const angVel = (rpm / 60) * Math.PI * 2;
+                    const radius = 0.5;
+                    const linearSpeed = angVel * radius * 0.15;
+                    
+                    const vx = (Math.random() - 0.5) * linearSpeed * 0.5 - (ox * 0.3);
+                    const vy = Math.max(0, (Math.random() - 0.1) * linearSpeed);
+                    const vz = (Math.random() - 0.5) * 2;
+                    
+                    const color = new THREE.Color(0xd4 / 255, (130 + Math.random() * 50) / 255, 30 / 255);
+                    this.emitParticle('oil', ox, oy, oz, vx, vy, vz, color, 0.08 + Math.random() * 0.05, 0.4 + Math.random() * 0.5);
+                }
+            }
+        }
+        
+        // 2. Cylinder logic
+        for (let i = 0; i < 8; i++) {
+            const piston = this.engine.parts.pistons[i];
+            if (!piston) continue;
+            
+            // Skip emission if pistons are invisible
+            if (!this.engine.visibility.pistons) continue;
+            
+            const ud = piston.userData;
+            const bankAngle = ud.bankAngle;
+            
+            const dirX = -Math.sin(bankAngle);
+            const dirY = Math.cos(bankAngle);
+            const cylinderDir = new THREE.Vector3(dirX, dirY, 0).normalize();
+            
+            const theta = this.engine.crankAngle + ud.crankPhase + (ud.bank === 'right' ? this.engine.vAngle : 0);
+            const normalizedAngle = ((theta % (Math.PI * 4)) + Math.PI * 4) % (Math.PI * 4);
+            
+            let stroke = 'intake';
+            if (normalizedAngle < Math.PI) stroke = 'intake';
+            else if (normalizedAngle < Math.PI * 2) stroke = 'compression';
+            else if (normalizedAngle < Math.PI * 3) stroke = 'power';
+            else stroke = 'exhaust';
+            
+            this.lastStrokePhases[i] = stroke;
+            
+            piston.getWorldPosition(pistonPos);
+            
+            const sparkPlug = this.engine.parts.sparkPlugs[i];
+            if (sparkPlug) sparkPlug.getWorldPosition(sparkPos);
+            else sparkPos.copy(pistonPos).addScaledVector(cylinderDir, 2.5);
+            
+            const intakeValve = this.engine.parts.valves[i * 2];
+            if (intakeValve) intakeValve.getWorldPosition(intakeValvePos);
+            else intakeValvePos.copy(sparkPos).add(new THREE.Vector3(-0.25 * dirY, -0.25 * dirX, 0));
+            
+            const exhaustValve = this.engine.parts.valves[i * 2 + 1];
+            if (exhaustValve) exhaustValve.getWorldPosition(exhaustValvePos);
+            else exhaustValvePos.copy(sparkPos).add(new THREE.Vector3(0.25 * dirY, 0.25 * dirX, 0));
+            
+            // A. INTAKE FLOW
+            if (this.settings.intake && stroke === 'intake' && normalizedAngle < Math.PI * 0.95) {
+                const pistonSpeed = Math.sin(normalizedAngle); 
+                const numIntake = Math.floor(4 * densityFactor * pistonSpeed * (rpm / 800) * (delta / 0.016));
+                const emitCount = Math.min(8, numIntake);
+                
+                for (let j = 0; j < emitCount; j++) {
+                    const px = intakeValvePos.x + (Math.random() - 0.5) * 0.15;
+                    const py = intakeValvePos.y + (Math.random() - 0.5) * 0.15;
+                    const pz = intakeValvePos.z + (Math.random() - 0.5) * 0.15;
+                    
+                    const radial = new THREE.Vector3(-cylinderDir.y, cylinderDir.x, 0).normalize();
+                    const tangential = new THREE.Vector3(0, 0, 1);
+                    
+                    const swirlSpeed = 1.2 * (rpm / 1500);
+                    const vx = cylinderDir.x * -1.8 * (rpm / 1500) + radial.x * (Math.random() - 0.5) * 0.5 + tangential.x * swirlSpeed * (Math.random() > 0.5 ? 1 : -1);
+                    const vy = cylinderDir.y * -1.8 * (rpm / 1500) + radial.y * (Math.random() - 0.5) * 0.5 + tangential.y * swirlSpeed * (Math.random() > 0.5 ? 1 : -1);
+                    const vz = (Math.random() - 0.5) * 1.5;
+                    
+                    const color = new THREE.Color(0.2 + Math.random() * 0.1, 0.7 + Math.random() * 0.3, 1.0);
+                    this.emitParticle('intake', px, py, pz, vx, vy, vz, color, 0.06 + Math.random() * 0.06, 0.25 + Math.random() * 0.15, 0.7);
+                }
+            }
+            
+            // B. FUEL INJECTION
+            if (this.settings.fuel && stroke === 'intake' && normalizedAngle >= Math.PI * 0.15 && normalizedAngle <= Math.PI * 0.75) {
+                const numFuel = Math.floor(3 * densityFactor * (rpm / 800) * (delta / 0.016));
+                const emitCount = Math.min(6, numFuel);
+                
+                for (let j = 0; j < emitCount; j++) {
+                    const px = sparkPos.x + cylinderDir.x * -0.1;
+                    const py = sparkPos.y + cylinderDir.y * -0.1;
+                    const pz = sparkPos.z;
+                    
+                    const angle = Math.random() * Math.PI * 2;
+                    const coneRadius = Math.random() * 0.25;
+                    const outX = Math.cos(angle) * coneRadius;
+                    const outZ = Math.sin(angle) * coneRadius;
+                    
+                    const spreadVec = new THREE.Vector3(outX, 0, outZ).applyAxisAngle(new THREE.Vector3(0, 0, 1), bankAngle);
+                    
+                    const speed = 4.0 * (rpm / 1500 + 0.5);
+                    const vx = cylinderDir.x * -speed + spreadVec.x;
+                    const vy = cylinderDir.y * -speed + spreadVec.y;
+                    const vz = spreadVec.z;
+                    
+                    const color = new THREE.Color(0.95, 0.95, 0.8 + Math.random() * 0.15);
+                    this.emitParticle('intake', px, py, pz, vx, vy, vz, color, 0.04 + Math.random() * 0.04, 0.12 + Math.random() * 0.08, 0.9);
+                }
+            }
+            
+            // C. COMBUSTION
+            if (this.settings.combustion && stroke === 'power') {
+                const combustionProgress = normalizedAngle - Math.PI * 2;
+                
+                if (combustionProgress < Math.PI * 0.05) {
+                    const numSparks = Math.floor(15 * densityFactor);
+                    for (let j = 0; j < numSparks; j++) {
+                        const px = sparkPos.x + cylinderDir.x * -0.18 + (Math.random() - 0.5) * 0.08;
+                        const py = sparkPos.y + cylinderDir.y * -0.18 + (Math.random() - 0.5) * 0.08;
+                        const pz = sparkPos.z + (Math.random() - 0.5) * 0.08;
+                        
+                        const angle = Math.random() * Math.PI * 2;
+                        const spd = 2.5 + Math.random() * 2;
+                        const vx = Math.cos(angle) * spd;
+                        const vy = Math.sin(angle) * spd;
+                        const vz = (Math.random() - 0.5) * spd;
+                        
+                        const color = new THREE.Color(0.5, 0.9, 1.0);
+                        this.emitParticle('fire', px, py, pz, vx, vy, vz, color, 0.06 + Math.random() * 0.08, 0.05 + Math.random() * 0.05, 1.0);
+                    }
+                }
+                
+                if (combustionProgress < Math.PI * 0.6) {
+                    const intensity = Math.sin((combustionProgress / (Math.PI * 0.6)) * Math.PI);
+                    const numFlame = Math.floor(35 * intensity * densityFactor * (rpm / 800) * (delta / 0.016));
+                    const emitCount = Math.min(50, numFlame);
+                    
+                    for (let j = 0; j < emitCount; j++) {
+                        const spreadFactor = combustionProgress / (Math.PI * 0.6);
+                        const startRadius = 0.05 + spreadFactor * 0.35;
+                        
+                        const randDir = new THREE.Vector3(
+                            (Math.random() - 0.5) * 2,
+                            (Math.random() - 0.5) * 2,
+                            (Math.random() - 0.5) * 2
+                        ).normalize();
+                        
+                        const px = sparkPos.x + cylinderDir.x * -0.18 + randDir.x * startRadius;
+                        const py = sparkPos.y + cylinderDir.y * -0.18 + randDir.y * startRadius;
+                        const pz = sparkPos.z + randDir.z * startRadius;
+                        
+                        const blastSpeed = (3.5 + Math.random() * 2.5) * (1 - spreadFactor * 0.5) * (rpm / 1500 + 0.5);
+                        const vx = randDir.x * blastSpeed + cylinderDir.x * -1.0;
+                        const vy = randDir.y * blastSpeed + cylinderDir.y * -1.0;
+                        const vz = randDir.z * blastSpeed;
+                        
+                        let r = 1.0, g = 0.8, b = 0.3;
+                        const ageFactor = Math.random();
+                        if (spreadFactor < 0.2 && ageFactor > 0.6) {
+                            r = 1.0; g = 1.0; b = 0.9;
+                        } else if (spreadFactor > 0.45) {
+                            r = 1.0; g = 0.3 + Math.random() * 0.2; b = 0.05;
+                        } else {
+                            r = 1.0; g = 0.5 + Math.random() * 0.3; b = 0.1;
+                        }
+                        
+                        const color = new THREE.Color(r, g, b);
+                        this.emitParticle('fire', px, py, pz, vx, vy, vz, color, 0.15 + Math.random() * 0.15, 0.1 + Math.random() * 0.12, 1.0, {
+                            bankAngle,
+                            cylinderDir,
+                            pistonIndex: i
+                        });
+                    }
+                }
+            }
+            
+            // D. EXHAUST FLOW
+            if (this.settings.exhaust && stroke === 'exhaust') {
+                const exhaustProgress = normalizedAngle - Math.PI * 3;
+                const valveLift = Math.sin(exhaustProgress);
+                
+                if (valveLift > 0.05) {
+                    const numExhaust = Math.floor(8 * densityFactor * valveLift * (rpm / 800) * (delta / 0.016));
+                    const emitCount = Math.min(15, numExhaust);
+                    
+                    const outDir = new THREE.Vector3(ud.bank === 'left' ? -2.2 : 2.2, -0.6, 0).normalize();
+                    
+                    for (let j = 0; j < emitCount; j++) {
+                        const px = exhaustValvePos.x + (Math.random() - 0.5) * 0.15;
+                        const py = exhaustValvePos.y + (Math.random() - 0.5) * 0.15;
+                        const pz = exhaustValvePos.z + (Math.random() - 0.5) * 0.15;
+                        
+                        const spd = (3.5 + Math.random() * 1.5) * (rpm / 1500 + 0.3);
+                        const vx = outDir.x * spd + (Math.random() - 0.5) * 0.8;
+                        const vy = outDir.y * spd + (Math.random() - 0.5) * 0.8;
+                        const vz = (Math.random() - 0.5) * 1.2;
+                        
+                        let color;
+                        if (Math.random() > 0.88) {
+                            color = new THREE.Color(1.0, 0.3 + Math.random() * 0.3, 0.0);
+                            this.emitParticle('fire', px, py, pz, vx * 0.8, vy * 0.8, vz * 0.8, color, 0.04 + Math.random() * 0.04, 0.2 + Math.random() * 0.2);
+                        } else {
+                            const g = 0.25 + Math.random() * 0.12;
+                            color = new THREE.Color(g + 0.04, g, g - 0.02);
+                            this.emitParticle('exhaust', px, py, pz, vx, vy, vz, color, 0.15 + Math.random() * 0.15, 0.3 + Math.random() * 0.2);
+                        }
+                    }
+                }
+            }
+        }
+        
+        // 3. TAILPIPE EXHAUST
+        if (this.settings.exhaust && this.engine.parts.exhaustManifold) {
+            this.engine.parts.exhaustManifold.children.forEach(child => {
+                if (child.name === '' && child.geometry && child.geometry.type === 'CylinderGeometry') {
+                    const bx = child.userData.baseX;
+                    if (bx === -3.3 || bx === 3.3) {
+                        child.getWorldPosition(tmpPos);
+                        const pipeX = tmpPos.x;
+                        const pipeY = tmpPos.y;
+                        const pipeZ = tmpPos.z + 2.7;
+                        
+                        const pulse = Math.sin(this.engine.crankAngle * 4);
+                        const emissionChance = 0.2 + 0.4 * Math.max(0, pulse);
+                        
+                        if (Math.random() < emissionChance * densityFactor * (delta / 0.016)) {
+                            const numTailParticles = Math.floor(1 + Math.random() * 3 * densityFactor);
+                            for (let t = 0; t < numTailParticles; t++) {
+                                const px = pipeX + (Math.random() - 0.5) * 0.25;
+                                const py = pipeY + (Math.random() - 0.5) * 0.25;
+                                const pz = pipeZ + (Math.random() - 0.5) * 0.2;
+                                
+                                const speedZ = 3.0 + 4.0 * (rpm / 3000);
+                                const vx = (Math.random() - 0.5) * 1.2;
+                                const vy = 0.3 + Math.random() * 0.8;
+                                const vz = speedZ + (Math.random() - 0.5) * 1.5;
+                                
+                                const g = 0.4 + Math.random() * 0.15;
+                                const color = new THREE.Color(g, g, g);
+                                this.emitParticle('exhaust', px, py, pz, vx, vy, vz, color, 0.25 + Math.random() * 0.25, 0.8 + Math.random() * 0.8);
+                            }
+                        }
+                    }
+                }
+            });
+        }
+    }
+    
+    update(delta, rpm, isPlaying) {
+        const dt = Math.min(0.05, delta);
+        
+        this.systems.fire.points.visible = this.settings.combustion;
+        this.systems.intake.points.visible = this.settings.intake || this.settings.fuel;
+        this.systems.exhaust.points.visible = this.settings.exhaust;
+        // In this project, xray mode highlights internal crankshaft, 
+        // so we display oil splash particles when xray is active.
+        this.systems.oil.points.visible = this.settings.oil && this.engine.isXray;
+        
+        this.updateFireParticles(dt);
+        this.updateIntakeParticles(dt);
+        this.updateExhaustParticles(dt);
+        this.updateOilParticles(dt);
+    }
+    
+    updateFireParticles(dt) {
+        const sys = this.systems.fire;
+        const active = this.particlesFire;
+        const positions = sys.posAttr.array;
+        const colors = sys.colAttr.array;
+        
+        let writeIdx = 0;
+        for (let i = active.length - 1; i >= 0; i--) {
+            const p = active[i];
+            
+            p.x += p.vx * dt;
+            p.y += p.vy * dt;
+            p.z += p.vz * dt;
+            
+            p.vx *= (1 - 4 * dt);
+            p.vy *= (1 - 4 * dt);
+            p.vz *= (1 - 4 * dt);
+            
+            if (p.extraData) {
+                const pIdx = p.extraData.pistonIndex;
+                const piston = this.engine.parts.pistons[pIdx];
+                if (piston) {
+                    const bankAngle = p.extraData.bankAngle;
+                    const cylinderDir = p.extraData.cylinderDir;
+                    
+                    const pistonPos = new THREE.Vector3();
+                    piston.getWorldPosition(pistonPos);
+                    
+                    const relPos = new THREE.Vector3(p.x - pistonPos.x, p.y - pistonPos.y, p.z - pistonPos.z);
+                    const heightAlongAxis = relPos.dot(cylinderDir);
+                    
+                    const minHeight = 0.175;
+                    if (heightAlongAxis < minHeight) {
+                        const normalVel = p.vx * cylinderDir.x + p.vy * cylinderDir.y;
+                        p.vx -= normalVel * cylinderDir.x;
+                        p.vy -= normalVel * cylinderDir.y;
+                        
+                        const radialPush = new THREE.Vector3(p.x - pistonPos.x, p.y - pistonPos.y, p.z - pistonPos.z);
+                        radialPush.addScaledVector(cylinderDir, -radialPush.dot(cylinderDir));
+                        radialPush.normalize();
+                        
+                        const slideSpeed = 2.0;
+                        p.vx += radialPush.x * slideSpeed * dt;
+                        p.vy += radialPush.y * slideSpeed * dt;
+                        
+                        const correctedPos = pistonPos.clone().addScaledVector(cylinderDir, minHeight + 0.02).addScaledVector(radialPush, 0.05);
+                        p.x = correctedPos.x;
+                        p.y = correctedPos.y;
+                    }
+                }
+            }
+            
+            p.life -= dt;
+            if (p.life <= 0) {
+                active.splice(i, 1);
+                continue;
+            }
+            
+            const idx = writeIdx * 3;
+            positions[idx] = p.x;
+            positions[idx+1] = p.y;
+            positions[idx+2] = p.z;
+            
+            const lifeRatio = p.life / p.maxLife;
+            let r = p.color.r;
+            let g = p.color.g;
+            let b = p.color.b;
+            
+            if (lifeRatio < 0.3) {
+                const mult = lifeRatio / 0.3;
+                r *= mult;
+                g *= 0.1 * mult;
+                b = 0;
+            } else if (lifeRatio < 0.7) {
+                const t = (lifeRatio - 0.3) / 0.4;
+                g = p.color.g * t;
+                b = p.color.b * t * t;
+            }
+            
+            colors[idx] = r;
+            colors[idx+1] = g;
+            colors[idx+2] = b;
+            
+            writeIdx++;
+        }
+        
+        sys.posAttr.needsUpdate = true;
+        sys.colAttr.needsUpdate = true;
+        sys.geometry.setDrawRange(0, writeIdx);
+    }
+    
+    updateIntakeParticles(dt) {
+        const sys = this.systems.intake;
+        const active = this.particlesIntake;
+        const positions = sys.posAttr.array;
+        const colors = sys.colAttr.array;
+        
+        let writeIdx = 0;
+        for (let i = active.length - 1; i >= 0; i--) {
+            const p = active[i];
+            
+            p.x += p.vx * dt;
+            p.y += p.vy * dt;
+            p.z += p.vz * dt;
+            
+            p.vx *= (1 - 3 * dt);
+            p.vy *= (1 - 3 * dt);
+            p.vz *= (1 - 3 * dt);
+            
+            p.life -= dt;
+            if (p.life <= 0) {
+                active.splice(i, 1);
+                continue;
+            }
+            
+            const idx = writeIdx * 3;
+            positions[idx] = p.x;
+            positions[idx+1] = p.y;
+            positions[idx+2] = p.z;
+            
+            const ratio = p.life / p.maxLife;
+            colors[idx] = p.color.r * ratio;
+            colors[idx+1] = p.color.g * ratio;
+            colors[idx+2] = p.color.b * ratio;
+            
+            writeIdx++;
+        }
+        sys.posAttr.needsUpdate = true;
+        sys.colAttr.needsUpdate = true;
+        sys.geometry.setDrawRange(0, writeIdx);
+    }
+    
+    updateExhaustParticles(dt) {
+        const sys = this.systems.exhaust;
+        const active = this.particlesExhaust;
+        const positions = sys.posAttr.array;
+        const colors = sys.colAttr.array;
+        
+        let writeIdx = 0;
+        for (let i = active.length - 1; i >= 0; i--) {
+            const p = active[i];
+            
+            p.x += p.vx * dt;
+            p.y += p.vy * dt;
+            p.z += p.vz * dt;
+            
+            p.vx *= (1 - 1.5 * dt);
+            p.vy *= (1 - 1.5 * dt);
+            p.vz *= (1 - 1.5 * dt);
+            p.vy += 0.4 * dt;
+            
+            p.life -= dt;
+            if (p.life <= 0) {
+                active.splice(i, 1);
+                continue;
+            }
+            
+            const idx = writeIdx * 3;
+            positions[idx] = p.x;
+            positions[idx+1] = p.y;
+            positions[idx+2] = p.z;
+            
+            const ratio = p.life / p.maxLife;
+            colors[idx] = p.color.r * ratio * 0.6;
+            colors[idx+1] = p.color.g * ratio * 0.6;
+            colors[idx+2] = p.color.b * ratio * 0.6;
+            
+            writeIdx++;
+        }
+        sys.posAttr.needsUpdate = true;
+        sys.colAttr.needsUpdate = true;
+        sys.geometry.setDrawRange(0, writeIdx);
+    }
+    
+    updateOilParticles(dt) {
+        const sys = this.systems.oil;
+        const active = this.particlesOil;
+        const positions = sys.posAttr.array;
+        const colors = sys.colAttr.array;
+        
+        let writeIdx = 0;
+        for (let i = active.length - 1; i >= 0; i--) {
+            const p = active[i];
+            
+            p.vy -= 9.8 * dt;
+            p.x += p.vx * dt;
+            p.y += p.vy * dt;
+            p.z += p.vz * dt;
+            
+            p.vx *= (1 - 0.5 * dt);
+            p.vz *= (1 - 0.5 * dt);
+            
+            if (p.y < -3.6) {
+                p.y = -3.6;
+                p.vy = -p.vy * 0.2;
+                p.vx *= 0.5;
+                p.vz *= 0.5;
+            }
+            
+            p.life -= dt;
+            if (p.life <= 0) {
+                active.splice(i, 1);
+                continue;
+            }
+            
+            const idx = writeIdx * 3;
+            positions[idx] = p.x;
+            positions[idx+1] = p.y;
+            positions[idx+2] = p.z;
+            
+            const ratio = p.life / p.maxLife;
+            colors[idx] = p.color.r * ratio;
+            colors[idx+1] = p.color.g * ratio;
+            colors[idx+2] = p.color.b * ratio;
+            
+            writeIdx++;
+        }
+        sys.posAttr.needsUpdate = true;
+        sys.colAttr.needsUpdate = true;
+        sys.geometry.setDrawRange(0, writeIdx);
     }
 }
 

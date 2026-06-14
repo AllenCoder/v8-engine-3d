@@ -104,6 +104,39 @@ function setupControls() {
         });
     });
 
+    // Particle effect toggles
+    const particleEffectsMap = {
+        'part-effect-combustion': 'combustion',
+        'part-effect-intake': 'intake',
+        'part-effect-fuel': 'fuel',
+        'part-effect-exhaust': 'exhaust',
+        'part-effect-oil': 'oil'
+    };
+
+    Object.entries(particleEffectsMap).forEach(([id, setting]) => {
+        const checkbox = document.getElementById(id);
+        if (checkbox) {
+            checkbox.addEventListener('change', (e) => {
+                if (engine && engine.particleSettings) {
+                    engine.particleSettings[setting] = e.target.checked;
+                }
+            });
+        }
+    });
+
+    // Particle Density Slider
+    const densitySlider = document.getElementById('particle-density-slider');
+    const densityDisplay = document.getElementById('particle-density-display');
+    if (densitySlider && densityDisplay) {
+        densitySlider.addEventListener('input', (e) => {
+            const density = parseInt(e.target.value);
+            densityDisplay.textContent = `${density}%`;
+            if (engine && engine.particleSettings) {
+                engine.particleSettings.density = density / 100;
+            }
+        });
+    }
+
     // View presets
     document.querySelectorAll('.preset-btn').forEach(btn => {
         btn.addEventListener('click', () => {

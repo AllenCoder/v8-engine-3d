@@ -165,6 +165,47 @@
                 </div>
             </div>
 
+            <!-- Particle Effects -->
+            <div class="control-group">
+                <label class="control-label">粒子特效</label>
+                <div class="toggle-list">
+                    <label class="toggle-item">
+                        <input type="checkbox" id="part-effect-combustion" checked>
+                        <span class="toggle-switch"></span>
+                        <span>缸内爆燃火焰</span>
+                    </label>
+                    <label class="toggle-item">
+                        <input type="checkbox" id="part-effect-intake" checked>
+                        <span class="toggle-switch"></span>
+                        <span>进气旋流</span>
+                    </label>
+                    <label class="toggle-item">
+                        <input type="checkbox" id="part-effect-fuel" checked>
+                        <span class="toggle-switch"></span>
+                        <span>高压燃油喷雾</span>
+                    </label>
+                    <label class="toggle-item">
+                        <input type="checkbox" id="part-effect-exhaust" checked>
+                        <span class="toggle-switch"></span>
+                        <span>歧管与尾部废气</span>
+                    </label>
+                    <label class="toggle-item">
+                        <input type="checkbox" id="part-effect-oil" checked>
+                        <span class="toggle-switch"></span>
+                        <span>曲轴箱机油飞溅(透视下)</span>
+                    </label>
+                </div>
+            </div>
+
+            <!-- Particle Density Slider -->
+            <div class="control-group">
+                <label>
+                    <span class="control-label">粒子特效浓度</span>
+                    <span class="control-value" id="particle-density-display">100%</span>
+                </label>
+                <input type="range" id="particle-density-slider" min="0" max="200" value="100" step="10">
+            </div>
+
             <!-- View Presets -->
             <div class="control-group">
                 <label class="control-label">视角预设</label>
